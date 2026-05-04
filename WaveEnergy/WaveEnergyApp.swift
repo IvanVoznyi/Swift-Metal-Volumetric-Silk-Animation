@@ -1,10 +1,3 @@
-//
-//  Shader_V1App.swift
-//  Shader V1
-//
-//  Created by Ivan Voznyi on 5/1/26.
-//
-
 import SwiftUI
 
 @main

@@ -23,10 +23,10 @@ struct Uniforms {
     float    radius;
 };
 
-vertex VertexOut vertex_polar_bottom_wave(
-                                          uint vertexID   [[vertex_id]],
-                                          uint instanceID [[instance_id]],
-                                          constant Uniforms &uniforms [[buffer(1)]])
+vertex VertexOut vertexWaveEnergy(
+                                  uint vertexID   [[vertex_id]],
+                                  uint instanceID [[instance_id]],
+                                  constant Uniforms &uniforms [[buffer(1)]])
 {
     VertexOut out;
     
@@ -63,7 +63,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     
     // Corner lock (where all lines converge on the left)
     constexpr float CORNER_LOCK_ANGLE        = 3.4;   // Radians ~195° — bottom-left anchor point
-    constexpr float CORNER_LOCK_SHARPNESS    = 18.0;   // How tightly lines are pinned at the corner
+    constexpr float CORNER_LOCK_SHARPNESS    = 18.0;  // How tightly lines are pinned at the corner
     constexpr float PHASE_OFFSET_STRENGTH    = 0.4;   // Max phase shift applied away from the corner
     
     // Volumetric Core (formerly Depth / hollow core)
@@ -72,6 +72,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     
     // Silk separation (lateral spread between threads)
     constexpr float SILK_SEPARATION_SCALE    = 0.02;  // How far threads spread apart in the active zone
+    constexpr float BASE_THICKNESS         = 0.55;    // Minimum spread in quiet zones to prevent 1px collapse
     
     // Shadow
     constexpr float SHADOW_STRENGTH_SCALE    = 0.8;   // Peak shadow darkness on deep dents
@@ -115,7 +116,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     
     
     // ── Basics ──────────────────────────────────────────────────
-
+    
     // --- The Parametric Foundation (Normalized Mapping) ---
     // Converts the raw, integer-based hardware vertex ID into a smooth percentage
     // from 0.0 to 1.0. This acts as the mathematical DNA for all polar coordinates
@@ -210,7 +211,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     //      infinitely forward, creating the illusion of a flowing, liquid ripple
     //      rather than a frozen squiggly line.
     float currentTime = uniforms.time;
-
+    
     // ── 1. HERO LINE SELECTION ───────────────────────────────────
     // --- The Front Edge Target (Hero Index) ---
     // Calculates the exact instance ID for the very last string in the 3D ribbon,
@@ -378,7 +379,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     //      the hero lines maintain their soft, fluid 'U' shape in this corner, just
     //      like they do at the bottom.
     float topLeftMask = pow(max(0.0, cos(angle - TOP_LEFT_MASK_ANGLE)), heroPinch);
-
+    
     // ── 3. ENERGY SEESAW ─────────────────────────────────────────
     
     // --- The Power Router (Global Energy Shift) ---
@@ -734,9 +735,9 @@ vertex VertexOut vertex_polar_bottom_wave(
     //                     ▼   ▼   ▼
     //    float totalDisplacement = max(0.0, structuralDisplacement) * uniforms.waveAmplitude;
     float totalDisplacement = structuralDisplacement * uniforms.waveAmplitude;
-
+    
     // ── 5. UNIFIED CORE / HOLLOW ─────────────────────────────────
-
+    
     // --- The Depth Decay Curve (Non-Linear Layer Spacing) ---
     // Calculates a specialized depth value that controls how "deep" or "shallow"
     // each individual ring appears to be. By using a power function, it creates
@@ -912,7 +913,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     - (volumetricCoreExpansion * movementElasticity);
     
     // ── 6. SHADOW ────────────────────────────────────────────────
-
+    
     // --- The Normalized Displacement Map (Pinch Intensity) ---
     // Calculates a 0.0 to 1.0 "strength" value that represents how far the
     // ribbon has been pushed or pulled away from its original circular form.
@@ -1123,6 +1124,28 @@ vertex VertexOut vertex_polar_bottom_wave(
     //      chaotic wave math from the strict physical constraints
     //      required for a stable render.
     float currentRadius = max(MIN_RADIUS, rawRadius);
+    // --- The Resting Thickness Floor (Anti-Collapse Guard) ---
+    // Establishes a strict mathematical minimum for the separation of the 3D
+    // threads, ensuring the ribbon maintains its volumetric presence even in
+    // areas where there is no active wave energy.
+    //
+    // 1. The Energy Vacuum (The Problem):
+    //    - In the "quiet" zones of the circle (e.g., the top and right edges),
+    //      the `activeEnergySpread` naturally falls to exactly 0.0.
+    //    - If used directly, multiplying the thread separation by 0.0 forces
+    //      every single ring in the 3D stack to calculate the exact same
+    //      radius, collapsing the entire 3D volume into a razor-thin, 1-pixel line.
+    // 2. The Physical Minimum (max(BASE_THICKNESS, ...)):
+    //    - By wrapping the energy spread in a `max()` function, we create a
+    //      hard physical floor. If `BASE_THICKNESS` is 0.15, the separation
+    //      multiplier can never drop below 15% of its normal operating scale.
+    // 3. The Visual Result (Continuous Silk):
+    //    - This guarantees that the geometric rings remain slightly offset from
+    //      one another around the entire 360-degree loop. It transforms the
+    //      quiet zones from a harsh, aliased line into a smooth, elegant
+    //      band of parallel threads, while still allowing the active wave peaks
+    //      to violently burst apart when the energy naturally spikes.
+    float effectiveSpread = max(BASE_THICKNESS, activeEnergySpread);
     // --- The Volumetric Layer Offset (Parallax Depth Separation) ---
     // Mathematically separates the stacked rings of the ribbon along the
     // radial axis. This creates the "silk" or "threaded" effect where each
@@ -1151,8 +1174,8 @@ vertex VertexOut vertex_polar_bottom_wave(
     //    - By subtracting this value from `currentRadius`, you are finalising
     //       the 3D position of each specific "thread" in the stack before
     //       rendering.
-    currentRadius -= (depthProgress - 0.5) * SILK_SEPARATION_SCALE * activeEnergySpread;
-
+    currentRadius -= (depthProgress - 0.5) * SILK_SEPARATION_SCALE * effectiveSpread;
+    
     // --- The Horizontal Projection (Polar-to-Cartesian Conversion) ---
     // This is the definitive mathematical step that transforms the abstract radial
     // data into a physical horizontal coordinate on the screen. It takes the
@@ -1362,7 +1385,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     //      look of a complex lighting engine with the performance of
     //      a localized vertex/fragment shader.
     float3 litColor = mix(baseColor - totalShadow * COLOR_SHADOW_NAVY, baseColor, SHADOW_RETAIN_BLEND);
-
+    
     // --- The Kinetic Emission Map (Wave-Driven Glow) ---
     // Converts the physical energy of the ribbon's movement into a localized
     // light emission. This ensures that the glow isn't a static effect, but
@@ -1478,7 +1501,7 @@ vertex VertexOut vertex_polar_bottom_wave(
     //      globe animations, where the material feels dense and luminous
     //      yet capable of dissolving into thin air as it vibrates.
     float finalAlpha = totalVolumeAlpha * coreAlphaGate;
-
+    
     // --- The Depth Occlusion Mask (Z-Axis Clipping) ---
     // Creates a smooth transparency gradient that specifically targets
     // the "back" of the 3D volume. This simulates atmospheric perspective
@@ -1678,6 +1701,6 @@ vertex VertexOut vertex_polar_bottom_wave(
     return out;
 }
 
-fragment float4 fragment_polar_bottom_wave(VertexOut in [[stage_in]]) {
+fragment float4 fragmentWaveEnergy(VertexOut in [[stage_in]]) {
     return in.color;
 }
