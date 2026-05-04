@@ -118,6 +118,23 @@ vertex VertexOut vertexWaveEnergy(
     
     // ── Basics ──────────────────────────────────────────────────
     
+    // --- The Geometry Decoder (Triangle Strip Topology) ---
+    // Converts the continuous stream of raw vertex IDs coming from the CPU into
+    // actionable logic for a 2D ribbon. Because we are drawing a `.triangleStrip`,
+    // the CPU sends two vertices for every one mathematical step along the path.
+    //
+    // 1. The Segment Identifier (vertexID / 2):
+    //    - Integer division perfectly collapses every pair of vertices into a single ID.
+    //    - Hardware ID: 0, 1, 2, 3, 4, 5...
+    //    - Segment ID:  0, 0, 1, 1, 2, 2...
+    //    - This ensures that both the inner and outer vertex of a given slice evaluate
+    //      the exact same wave physics and color math.
+    // 2. The Edge Classification (vertexID % 2):
+    //    - The modulo operator determines which side of the ribbon we are currently drawing.
+    //    - Hardware ID: 0, 1, 2, 3, 4, 5...
+    //    - Edge Side:   0, 1, 0, 1, 0, 1...
+    //    - This acts as a boolean switch (0 = inner edge, 1 = outer edge), allowing us
+    //      to push the vertices away from the center spine later in the shader.
     uint realSegmentID = vertexID / 2;
     uint edgeSide = vertexID % 2;
     

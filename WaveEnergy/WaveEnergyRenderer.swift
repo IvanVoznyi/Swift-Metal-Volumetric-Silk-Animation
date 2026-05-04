@@ -1,3 +1,4 @@
+import SwiftUI
 import MetalKit
 import simd
 
@@ -215,4 +216,8 @@ extension simd_float4x4 {
             SIMD4<Float>(x, y, z, 1)
         )
     }
+}
+
+#Preview {
+    ContentView()
 }

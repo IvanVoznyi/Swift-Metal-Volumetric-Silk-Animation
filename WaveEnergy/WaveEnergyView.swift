@@ -84,3 +84,7 @@ extension Color {
         return (red, green, blue, alpha)
     }
 }
+
+#Preview {
+    ContentView()
+}
