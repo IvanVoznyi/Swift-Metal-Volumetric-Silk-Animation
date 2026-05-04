@@ -173,8 +173,8 @@ class LineRenderer: NSObject, MTKViewDelegate {
         
         renderEncoder.setRenderPipelineState(pipelineState)
         renderEncoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
-        renderEncoder.drawPrimitives(type: .lineStrip, vertexStart: 0, vertexCount: Int(uniforms.segments), instanceCount: Int(uniforms.columns))
-        
+        renderEncoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: Int(uniforms.segments * 2), instanceCount: Int(uniforms.columns))
+
         renderEncoder.endEncoding()
         commandBuffer.present(drawable)
         commandBuffer.commit()

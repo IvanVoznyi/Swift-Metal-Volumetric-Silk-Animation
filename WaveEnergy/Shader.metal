@@ -4,6 +4,7 @@ using namespace metal;
 struct VertexOut {
     float4 position [[position]];
     float4 color;
+    float  edgeDistance;
 };
 
 struct Uniforms {
@@ -72,8 +73,8 @@ vertex VertexOut vertexWaveEnergy(
     
     // Silk separation (lateral spread between threads)
     constexpr float SILK_SEPARATION_SCALE    = 0.02;  // How far threads spread apart in the active zone
-    constexpr float BASE_THICKNESS         = 0.55;    // Minimum spread in quiet zones to prevent 1px collapse
-    
+    constexpr float BASE_THICKNESS         = 0.015;    // Minimum spread in quiet zones to prevent 1px collapse
+    constexpr float THREAD_THICKNESS       = 0.0055;   // Physical width of the extruded triangle strip ribbons
     // Shadow
     constexpr float SHADOW_STRENGTH_SCALE    = 0.8;   // Peak shadow darkness on deep dents
     constexpr float SHADOW_DEPTH_POWER       = 1.5;   // Nonlinear ramp — higher = shadow only on deepest dents
@@ -86,9 +87,9 @@ vertex VertexOut vertexWaveEnergy(
     constexpr float FIBER_CULL_THRESHOLD     = 0.75;  // Fraction of threads eliminated (0.75 = 25% are void)
     
     // Alpha & Negative Space
-    constexpr float ALPHA_BACK_MIN           = 0.1;   // Minimum alpha at the back of the ribbon
-    constexpr float ALPHA_FRONT_MAX          = 0.9;   // Maximum alpha at the front of the ribbon
-    constexpr float ALPHA_SPREAD_BOOST       = 0.3;   // Extra alpha added when the wave is active
+    constexpr float ALPHA_BACK_MIN           = 0.05;   // Minimum alpha at the back of the ribbon
+    constexpr float ALPHA_FRONT_MAX          = 0.35;   // Maximum alpha at the front of the ribbon
+    constexpr float ALPHA_SPREAD_BOOST       = 0.15;   // Extra alpha added when the wave is active
     constexpr float ALPHA_GATE_FADE_POWER    = 4.0;   // How sharply the centre cutout erases mid threads
     constexpr float ALPHA_GATE_SPREAD_SCALE  = 0.5;   // How much activeEnergySpread drives the geometric cutout
     
@@ -117,6 +118,9 @@ vertex VertexOut vertexWaveEnergy(
     
     // ── Basics ──────────────────────────────────────────────────
     
+    uint realSegmentID = vertexID / 2;
+    uint edgeSide = vertexID % 2;
+    
     // --- The Parametric Foundation (Normalized Mapping) ---
     // Converts the raw, integer-based hardware vertex ID into a smooth percentage
     // from 0.0 to 1.0. This acts as the mathematical DNA for all polar coordinates
@@ -144,7 +148,7 @@ vertex VertexOut vertexWaveEnergy(
     //      every subsequent calculation, resulting in invisible geometry, flickering,
     //      or a completely black screen. The `max(1.0, ...)` acts as a physical
     //      floor, guaranteeing the divisor is never 0.
-    float vertexRatio = float(vertexID) / max(1.0, float(uniforms.segments - 1));
+    float vertexRatio = float(realSegmentID) / max(1.0, float(uniforms.segments - 1));
     // --- The Geometry Mapper (Polar Coordinates) ---
     // Converts the linear percentage (0.0 to 1.0) into a full 360-degree circle
     // measured in radians (0.0 to 6.28...).
@@ -1176,6 +1180,29 @@ vertex VertexOut vertexWaveEnergy(
     //       rendering.
     currentRadius -= (depthProgress - 0.5) * SILK_SEPARATION_SCALE * effectiveSpread;
     
+    // --- The Geometric Extrusion (Triangle Strip Thickness) ---
+    // Applies physical thickness to the 1D mathematical path, turning a single
+    // infinitesimally thin line into a solid 2D ribbon. This is required because
+    // modern Metal hardware strictly enforces 1-pixel widths for '.line' primitives.
+    //
+    // 1. The Local Offset (THREAD_THICKNESS):
+    //    - This constant dictates the actual "width" of the thread in normalized
+    //      coordinate space.
+    // 2. The Alternating Push/Pull (edgeSide == 0 ? ...):
+    //    - Because we are now rendering a '.triangleStrip', the CPU sends two
+    //      vertices for every one mathematical point on the curve.
+    //    - The `edgeSide` modulo logic perfectly splits these vertices into an
+    //      "inner" edge (0) and an "outer" edge (1).
+    //    - We push the inner edge inward (negative offset) and the outer edge
+    //      outward (positive offset), physically expanding the geometry into a band.
+    // 3. The Visual Result:
+    //    - By moving away from 1-pixel lines, the hologram gains actual sub-pixel
+    //      anti-aliasing, and the overlapping silk layers feel significantly more
+    //      substantial and cinematic.
+    float thicknessOffset = (edgeSide == 0) ? -THREAD_THICKNESS : THREAD_THICKNESS;
+    // Apply the offset to the final radius
+    currentRadius += thicknessOffset;
+    
     // --- The Horizontal Projection (Polar-to-Cartesian Conversion) ---
     // This is the definitive mathematical step that transforms the abstract radial
     // data into a physical horizontal coordinate on the screen. It takes the
@@ -1668,6 +1695,29 @@ vertex VertexOut vertexWaveEnergy(
     //      Core Animation compositor to handle the blending more gracefully.
     if (fiberRenderGate > 0.5) { finalAlpha = 0.0; }
     
+    // --- The Anti-Aliasing Bridge (Normalized Edge Distance) ---
+    // Tags each vertex with a mathematical "distance from center" value to be
+    // shipped to the fragment shader. This is the crucial first step for replacing
+    // jagged triangle geometry with buttery-smooth, optical edge-feathering.
+    //
+    // 1. The Local Bounding Box:
+    //    - We assign a strict mathematical identity to the physical extrusion.
+    //    - If the vertex is on the inner edge (0), we tag it as -1.0.
+    //    - If the vertex is on the outer edge (1), we tag it as +1.0.
+    // 2. The Hardware Rasterization (The Magic):
+    //    - Because this value is packed into the `VertexOut` struct, the GPU's
+    //      rasterizer will automatically and perfectly interpolate these numbers
+    //      across the surface of the triangles. A pixel physically located in
+    //      the exact middle of the ribbon will naturally receive an `edgeDistance`
+    //      of exactly 0.0.
+    // 3. The SDF Foundation (Downstream Application):
+    //    - In the Fragment Shader, taking the absolute value (`abs()`) of this
+    //      interpolated number creates a perfect 0.0 (center) to 1.0 (edge) gradient.
+    //      This acts as a 1D Signed Distance Field (SDF), allowing us to apply
+    //      a mathematical blur to the outer boundaries, completely hiding the
+    //      hard polygonal edges of the `.triangleStrip`.
+    out.edgeDistance = (edgeSide == 0) ? -1.0 : 1.0;
+    
     // --- The Master Fragment Composite (Final Output Integration) ---
     // This is the absolute culmination of the shader's visual pipeline.
     // It takes the entirely independent modules you've calculated—lighting,
@@ -1702,5 +1752,18 @@ vertex VertexOut vertexWaveEnergy(
 }
 
 fragment float4 fragmentWaveEnergy(VertexOut in [[stage_in]]) {
-    return in.color;
+    // --- EDGE FEATHERING (ANTI-ALIASING) ---
+    // The absolute value turns -1.0 (inner) and 1.0 (outer) into just 1.0 (edge)
+    // 0.0 represents the exact mathematical center spine of the ribbon.
+    float distanceFromCenter = abs(in.edgeDistance);
+    
+    // Smoothly fade the opacity to 0.0 as the pixel approaches the edge.
+    // - 0.5 represents where the fade STARTS.
+    // - 1.0 represents where the fade ENDS.
+    // Tweak 0.5 up (e.g., 0.8) for sharper glass-like edges, or down (e.g., 0.2)
+    // for a softer, mist-like neon glow.
+    float softEdgeFade = 1.0 - smoothstep(0.5, 1.0, distanceFromCenter);
+    
+    // Apply the fade to the final alpha channel
+    return float4(in.color.rgb, in.color.a * softEdgeFade);
 }
